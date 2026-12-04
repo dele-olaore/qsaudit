@@ -26,13 +26,20 @@ qsaudit review  --findings audit/acme/findings.json --id 3fa9c1d2e4b5 \
                 --decision confirmed --note "signs customer session tokens" --by "Ada"
 qsaudit review  --findings audit/acme/findings.json --rule ec-p256 --path app/docs/ \
                 --decision false-positive --note "documentation text" --by "Ada"
+qsaudit review  --findings audit/acme/findings.json --text \
+                --decision false-positive --note "comments and page copy" --by "Ada"
+qsaudit add     --findings audit/acme/findings.json --where "live: Cloudflare zone acme.com" \
+                --area hygiene --status weak-classical --title "Minimum TLS version is 1.0" --by "Ada"
 qsaudit report  --findings audit/acme/findings.json --out audit/acme/report.md
 qsaudit report  --findings audit/acme/findings.json --out audit/acme/final.md --final --signed-off-by "Dr B. Cryptographer"
 ```
 
-- `scan` writes `findings.json` (for review) and `cbom.json`. Rescanning into the same folder keeps earlier decisions.
-- `review` decisions are `confirmed`, `false-positive` (needs a note) or `needs-human`. Bulk decisions need a `--rule` or `--path` scope.
-- `report --final` refuses to run until every finding has a decision and someone has signed off.
+- `scan` writes `findings.json` (for review) and `cbom.json`. Rescanning into the same folder keeps earlier decisions and every finding added by hand.
+- Matches in comments, sentences inside strings and page copy (JSX/HTML text) are marked `text`: they name an algorithm rather than use it. They are listed for review but count (in the summary, backlog and CBOM) only once a reviewer confirms them, so a web page that mentions ML-KEM can't make a client look post-quantum ready.
+- `review` decisions are `confirmed`, `false-positive` (needs a note) or `needs-human`. Bulk decisions need a `--rule`, `--path` or `--text` scope. `review` and `add` rewrite `cbom.json`, so the CBOM always matches the decisions.
+- `add` records what a reviewer found outside the scanned files (live CDN or identity-provider settings, vendor facts). It appears in the report marked *checked by hand*, and in the CBOM if you give `--asset`.
+- `report` keeps the "## Engineer's notes" section of the draft it replaces. The report lists false positives with their reasons under "Ruled out on review".
+- `report --final` refuses to run until every finding has a decision and someone has signed off. Write it to its own file: the client version never includes the engineer's notes.
 
 ## What a finding means
 
@@ -60,7 +67,7 @@ It is an evidence finder, not a verdict: patterns produce false positives and ca
 - **No network, no execution.** It reads files and runs `git ls-files` / `git rev-parse`. Nothing else.
 
 ## Limits
-It does not see live systems (load balancers, CDNs, HSMs) unless they are defined in the repositories, vendor binaries and SDK internals, compiled mobile apps, or stored data. Treat a clean scan as "nothing found in these files", not "quantum-safe".
+It does not see live systems (load balancers, CDNs, HSMs) unless they are defined in the repositories or a reviewer records them with `add`, vendor binaries and SDK internals, compiled mobile apps, or stored data. Treat a clean scan as "nothing found in these files", not "quantum-safe".
 
 ## For YourEngineers engineers
 [`skills/crypto-exposure-audit/SKILL.md`](skills/crypto-exposure-audit/SKILL.md) is the skill an engineer follows to run an audit in a client's YourEngineers workspace. Add it by link in **Skills → Add a skill by link**.
