@@ -256,6 +256,14 @@ func TestReviewFlow(t *testing.T) {
 			t.Errorf("report missing %q", want)
 		}
 	}
+	// No firm is named unless one is given; then it leads the final report.
+	if strings.Contains(md, "Prepared by") || !strings.Contains(md, "Prepared for ") {
+		t.Error("a final report without --prepared-by must not name who prepared it")
+	}
+	named, err := Report(res2, ReportOptions{Now: now, Final: true, SignedOffBy: "Dr A", PreparedBy: "Example Security Ltd"})
+	if err != nil || !strings.Contains(named, "Prepared by Example Security Ltd for ") {
+		t.Errorf("--prepared-by not on the final report: %v", err)
+	}
 	// A false positive is listed with its reason under "Ruled out on review",
 	// and nowhere else.
 	head, ruled, ok := strings.Cut(md, "## Ruled out on review")
@@ -321,6 +329,9 @@ func msg() string { return "Certificate key is Ed25519; move to P-384 at next re
 	}
 	if strings.Contains(string(cb), "page.tsx") {
 		t.Error("page copy in the CBOM")
+	}
+	if !strings.Contains(string(cb), `"qsaudit:status"`) || strings.Contains(string(cb), "cofield") {
+		t.Error("CBOM properties must use the qsaudit: namespace")
 	}
 	if empty, _ := json.Marshal(CBOM(&Result{Client: "C"})); !strings.Contains(string(empty), `"components":[]`) {
 		t.Error("an empty CBOM must have components: [] (not null)")

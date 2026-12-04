@@ -1,17 +1,22 @@
-# Tag vX.Y.Z on main to publish binaries + SHA256SUMS as a GitHub release.
-# The YourEngineers skill downloads from releases/latest and checks the sum.
+# Tag vX.Y.Z on main to publish binaries + SHA256SUMS as a GitHub release, with a
+# signed build-provenance attestation for each binary (`gh attestation verify`).
+# The skill's install scripts pin one release and carry its checksums: after a
+# release, run tools/pin-skill.sh vX.Y.Z and commit (see CONTRIBUTING in README).
+# Actions are pinned to commit SHAs so a moved tag can't change what builds a release.
 name: release
 on:
   push:
     tags: ["v*"]
 permissions:
   contents: write
+  id-token: write      # build-provenance attestations
+  attestations: write
 jobs:
   release:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
         with:
           go-version: stable
       - run: go test ./...
@@ -25,6 +30,10 @@ jobs:
               -o "dist/qsaudit-$os-$arch$ext" ./cmd/qsaudit
           done
           (cd dist && sha256sum qsaudit-* > SHA256SUMS)
+      - name: Attest
+        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2.4.0
+        with:
+          subject-path: "dist/qsaudit-*"
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}

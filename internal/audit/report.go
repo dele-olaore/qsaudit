@@ -7,8 +7,8 @@ import (
 	"time"
 )
 
-// What a squad does about each area. These become the migration backlog in
-// the report (the "fixed backlog" the brief promises fintechs).
+// What a migration team does about each area. These become the migration
+// backlog in the report, so the client gets a fixed list of work, not just findings.
 var areaPlan = map[Area]string{
 	AreaJWT:     "Move token signing to ES384 or RSA-3072 as a stop-gap and plan ML-DSA. Publish old and new keys in the JWKS during the change, then retire the old key.",
 	AreaTLS:     "Enable hybrid X25519MLKEM768 key exchange on every TLS endpoint (load balancers, CDNs, servers, service mesh), and turn off TLS 1.0/1.1.",
@@ -28,7 +28,10 @@ type ReportOptions struct {
 	// reviewed and a cryptographer's name for the sign-off.
 	Final       bool
 	SignedOffBy string
-	MaxRows     int // per area in the findings tables; default 40
+	// PreparedBy names the firm or team that ran the audit, on the final
+	// report's first line. Empty leaves it out.
+	PreparedBy string
+	MaxRows    int // per area in the findings tables; default 40
 	// Notes is the engineer's notes section (from "## Engineer's notes" on),
 	// kept from the previous draft so regenerating it doesn't lose them.
 	// Drafts only: the client version never carries them.
@@ -104,7 +107,11 @@ func Report(r *Result, o ReportOptions) (string, error) {
 	title := "Cryptographic Exposure Audit: " + r.Client
 	fmt.Fprintf(&b, "# %s\n\n", title)
 	if o.Final {
-		fmt.Fprintf(&b, "**Confidential.** Prepared by Cofield for %s, %s. Reviewed and signed off by %s.\n\n", r.Client, o.Now.Format("2 January 2006"), o.SignedOffBy)
+		by := ""
+		if p := strings.TrimSpace(o.PreparedBy); p != "" {
+			by = " by " + p
+		}
+		fmt.Fprintf(&b, "**Confidential.** Prepared%s for %s, %s. Reviewed and signed off by %s.\n\n", by, r.Client, o.Now.Format("2 January 2006"), o.SignedOffBy)
 	} else {
 		fmt.Fprintf(&b, "**DRAFT for review, not for the client.** Generated %s. %d findings not yet reviewed, %d need a human decision, %d marked false positive, %d named only in text or comments and not counted.\n\n",
 			o.Now.Format("2 Jan 2006 15:04 MST"), unreviewed, needsHuman, falsePos, len(textOnly))
@@ -212,8 +219,8 @@ func Report(r *Result, o ReportOptions) (string, error) {
 	if manual > 0 {
 		fmt.Fprintf(&b, "\nAlso checked by hand, outside the scanned files: %d item(s), marked *checked by hand* in the tables.\n", manual)
 	}
-	b.WriteString("\n**Not covered by this audit:** running systems and their live configuration (load balancers, CDNs, HSM settings) unless they are defined in the repositories or listed as checked by hand; vendor products and binaries (core banking, switches, POS, mobile SDKs); compiled mobile apps; databases and stored data. A vendor questionnaire covers the vendor side.\n\n")
-	b.WriteString("**Method:** automated scan of source, configuration, infrastructure code, key and certificate files and dependency manifests (" + r.Tool + "), each finding reviewed in context by a Cofield engineer, and the whole report reviewed by a cryptographer.\n\n")
+	b.WriteString("\n**Not covered by this audit:** running systems and their live configuration (load balancers, CDNs, HSM settings) unless they are defined in the repositories or listed as checked by hand; vendor products and binaries (core systems, payment switches, mobile SDKs); compiled mobile apps; databases and stored data. A vendor questionnaire covers the vendor side.\n\n")
+	b.WriteString("**Method:** automated scan of source, configuration, infrastructure code, key and certificate files and dependency manifests (" + r.Tool + "), each finding reviewed in context by an engineer, and the whole report reviewed by a cryptographer.\n\n")
 
 	b.WriteString("## Sign-off\n\n")
 	if o.Final {
