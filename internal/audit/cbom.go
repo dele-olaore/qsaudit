@@ -77,7 +77,7 @@ func CBOM(r *Result) any {
 	doc.Metadata.Tools.Components = []component{{Type: "application", Name: "qsaudit", Version: strings.TrimPrefix(Version, "qsaudit ")}}
 	doc.Metadata.Component = &component{Type: "application", Name: r.Client}
 	for _, rp := range r.Repos {
-		doc.Metadata.Properties = append(doc.Metadata.Properties, property{"cofield:repo", rp.Name + "@" + orDash(rp.Commit)})
+		doc.Metadata.Properties = append(doc.Metadata.Properties, property{"qsaudit:repo", rp.Name + "@" + orDash(rp.Commit)})
 	}
 
 	algos := map[string]*component{}
@@ -91,7 +91,7 @@ func CBOM(r *Result) any {
 			libs = append(libs, component{
 				Type: "library", BOMRef: "lib/" + f.Repo + "/" + name, Name: name, Version: version,
 				Evidence:   &evidence{Occurrences: []occurrence{{Location: f.Repo + "/" + f.File}}},
-				Properties: []property{{"cofield:status", string(f.Status)}},
+				Properties: []property{{"qsaudit:status", string(f.Status)}},
 			})
 			continue
 		}
@@ -109,7 +109,7 @@ func CBOM(r *Result) any {
 				Type: "cryptographic-asset", BOMRef: "crypto/algorithm/" + slug(f.Asset.Name), Name: f.Asset.Name,
 				CryptoProperties: &cryptoProperties{AssetType: "algorithm", AlgorithmProperties: ap},
 				Evidence:         &evidence{},
-				Properties:       []property{{"cofield:status", string(f.Status)}},
+				Properties:       []property{{"qsaudit:status", string(f.Status)}},
 			}
 			algos[f.Asset.Name] = c
 		}

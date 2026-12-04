@@ -4,17 +4,23 @@
 
 `qsaudit` scans a set of repositories for cryptographic use: token signing, TLS and SSH settings, elliptic curves and RSA key sizes, cloud KMS keys, mobile key stores, key and certificate files, and crypto libraries. It writes a [CycloneDX 1.6](https://cyclonedx.org/capabilities/cbom/) cryptographic bill of materials (CBOM), lets a reviewer record a decision on every finding, and drafts a quantum-readiness report with a migration backlog.
 
-It was built for Cofield's Crypto Exposure Audits of Nigerian banks and fintechs, and it is open so anyone can check how findings are made.
+It is open source so anyone can check how findings are made, and it comes with an [agent skill](#use-it-with-an-ai-agent) that walks an AI coding agent through a full audit.
 
 ## Why now
 On 1 December 2026 the US NSA asked owners to inventory algorithms outside CNSA 1.0/2.0, naming elliptic curves other than P-384/P-521, EdDSA, DSA and older Diffie-Hellman groups, and to move to post-quantum cryptography. The NSA also says recent advances do not pose "an immediate and widespread threat". Migration still takes years, and it starts with knowing where your cryptography is. `qsaudit` does that first step.
 
 ## Install
 
-Download a binary from [Releases](https://github.com/dele-olaore/qsaudit/releases/latest) (check it against `SHA256SUMS`), or:
+Download a binary from [Releases](https://github.com/dele-olaore/qsaudit/releases/latest) and check it against `SHA256SUMS`. Release binaries (from v0.2.0) also carry a signed build-provenance attestation:
 
 ```sh
-go install github.com/dele-olaore/qsaudit/cmd/qsaudit@latest   # Go 1.22+
+gh attestation verify qsaudit-linux-amd64 --repo dele-olaore/qsaudit
+```
+
+Or build it (Go 1.22+):
+
+```sh
+go install github.com/dele-olaore/qsaudit/cmd/qsaudit@latest
 ```
 
 ## Use
@@ -31,7 +37,8 @@ qsaudit review  --findings audit/acme/findings.json --text \
 qsaudit add     --findings audit/acme/findings.json --where "live: Cloudflare zone acme.com" \
                 --area hygiene --status weak-classical --title "Minimum TLS version is 1.0" --by "Ada"
 qsaudit report  --findings audit/acme/findings.json --out audit/acme/report.md
-qsaudit report  --findings audit/acme/findings.json --out audit/acme/final.md --final --signed-off-by "Dr B. Cryptographer"
+qsaudit report  --findings audit/acme/findings.json --out audit/acme/final.md --final --signed-off-by "Dr B. Cryptographer" \
+                --prepared-by "Example Security Ltd"
 ```
 
 - `scan` writes `findings.json` (for review) and `cbom.json`. Rescanning into the same folder keeps earlier decisions and every finding added by hand.
@@ -39,7 +46,7 @@ qsaudit report  --findings audit/acme/findings.json --out audit/acme/final.md --
 - `review` decisions are `confirmed`, `false-positive` (needs a note) or `needs-human`. Bulk decisions need a `--rule`, `--path` or `--text` scope. `review` and `add` rewrite `cbom.json`, so the CBOM always matches the decisions.
 - `add` records what a reviewer found outside the scanned files (live CDN or identity-provider settings, vendor facts). It appears in the report marked *checked by hand*, and in the CBOM if you give `--asset`.
 - `report` keeps the "## Engineer's notes" section of the draft it replaces. The report lists false positives with their reasons under "Ruled out on review".
-- `report --final` refuses to run until every finding has a decision and someone has signed off. Write it to its own file: the client version never includes the engineer's notes.
+- `report --final` refuses to run until every finding has a decision and someone has signed off. Write it to its own file: the client version never includes the engineer's notes. `--prepared-by` names the firm or team on its first line (optional).
 
 ## What a finding means
 
@@ -69,8 +76,15 @@ It is an evidence finder, not a verdict: patterns produce false positives and ca
 ## Limits
 It does not see live systems (load balancers, CDNs, HSMs) unless they are defined in the repositories or a reviewer records them with `add`, vendor binaries and SDK internals, compiled mobile apps, or stored data. Treat a clean scan as "nothing found in these files", not "quantum-safe".
 
-## For YourEngineers engineers
-[`skills/crypto-exposure-audit/SKILL.md`](skills/crypto-exposure-audit/SKILL.md) is the skill an engineer follows to run an audit in a client's YourEngineers workspace. Add it by link in **Skills → Add a skill by link**.
+## Use it with an AI agent
+[`skills/crypto-exposure-audit/`](skills/crypto-exposure-audit/) is an [Agent Skill](https://agentskills.io): `SKILL.md` plus install scripts and reference notes. It works in any agent that reads skills (Claude Code, Cursor, GitHub Copilot, Codex, Gemini CLI and others): copy the folder into your agent's skills directory (or install it from a skills marketplace). The agent installs the pinned `qsaudit` release (checked against SHA-256 sums written into the scripts), scans, reviews every finding in context, records what it checked by hand, and drafts the report for a person to sign off. Agents without a shell get a manual-inventory fallback.
+
+Maintainers, after tagging a release:
+
+```sh
+tools/pin-skill.sh vX.Y.Z      # pin the skill's install scripts to the new release's checksums; commit
+tools/package-skill.sh         # dist/crypto-exposure-audit-vX.Y.Z.zip, with LICENSE and NOTICE inside
+```
 
 ## Contributing and security
 Issues and pull requests are welcome: new rules come with a test in `internal/audit/audit_test.go`. To report a security problem, see [SECURITY.md](SECURITY.md).

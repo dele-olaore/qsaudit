@@ -52,7 +52,7 @@ func usage() {
   qsaudit pending --findings FILE [--rule ID] [--status at-risk] [--limit 50]
   qsaudit review  --findings FILE (--id ID[,ID…] | --rule ID | --path PREFIX | --text) --decision confirmed|false-positive|needs-human --note TEXT --by NAME
   qsaudit add     --findings FILE --where PLACE --area AREA --status STATUS --title TEXT [--detail TEXT] [--advice TEXT] [--asset NAME] [--decision confirmed|needs-human] [--note TEXT] --by NAME
-  qsaudit report  --findings FILE --out FILE.md [--final --signed-off-by NAME]
+  qsaudit report  --findings FILE --out FILE.md [--final --signed-off-by NAME] [--prepared-by FIRM]
   qsaudit version`)
 }
 
@@ -257,6 +257,7 @@ func report(args []string) error {
 	out := fs.String("out", "", "report file (Markdown)")
 	final := fs.Bool("final", false, "client version: needs every finding reviewed and --signed-off-by")
 	signer := fs.String("signed-off-by", "", "cryptographer who reviewed the report")
+	preparedBy := fs.String("prepared-by", "", "firm or team that ran the audit, named on the final report (optional)")
 	_ = fs.Parse(args)
 	if *path == "" || *out == "" {
 		return errors.New("--findings and --out are required")
@@ -270,7 +271,7 @@ func report(args []string) error {
 	if old, err := os.ReadFile(*out); err == nil {
 		notes = audit.ExtractNotes(string(old))
 	}
-	opts := audit.ReportOptions{Now: time.Now(), Final: *final, SignedOffBy: *signer}
+	opts := audit.ReportOptions{Now: time.Now(), Final: *final, SignedOffBy: *signer, PreparedBy: *preparedBy}
 	if !*final {
 		opts.Notes = notes
 	}

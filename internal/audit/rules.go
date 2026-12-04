@@ -4,7 +4,7 @@
 // The scan is deliberately simple and explainable: pattern rules over source
 // and config files, real parsing for key and certificate files, and a list of
 // known crypto libraries in dependency manifests. It is the evidence-gathering
-// step. A YourEngineers engineer then reviews every finding in context
+// step. An engineer then reviews every finding in context
 // (confirmed / false positive / needs a human), and a cryptographer signs off
 // the report. Nothing here is a verdict on its own.
 package audit
