@@ -14,7 +14,10 @@ so be thorough and honest about uncertainty: when you're not sure, mark it `need
   separate deliveries.
 - **Never copy secrets.** Don't paste key material, tokens or passwords into notes, the thread or files. The tool
   redacts snippets and never stores keys; keep it that way in what you write.
-- Work only on the repositories your brief lists.
+- Work only on the repositories your brief lists. Look at live systems (CDN, identity provider, cloud console) only
+  if the brief puts them in scope, and only read them.
+- If a platform guardrail refuses a command that looked like it printed environment variables or credentials,
+  don't work around it: use the file-search tool for that search, and mention it in your notes.
 - Everything goes in **`/mnt/session/outputs/audit/`**: files saved there are delivered back to the delivery
   automatically. Put nothing else there (no clones, no copies of the client's files).
 
@@ -41,7 +44,10 @@ Check out each repository's default branch, then:
 ```
 
 This writes `/mnt/session/outputs/audit/findings.json` (for review) and `/mnt/session/outputs/audit/cbom.json` (CycloneDX 1.6). Rescanning into the
-same folder keeps your earlier decisions.
+same folder keeps your earlier decisions and anything you added by hand.
+
+Matches in comments, sentences inside strings and page copy are marked `[text]`: they name an algorithm rather
+than use it, and they don't count until you confirm one.
 
 ## 2. Review every finding in context
 
@@ -53,6 +59,9 @@ For each finding, **open the file and read the surrounding code**, then record a
 ```
 
 Use `--rule <id> --path <repo/dir/>` to decide a group of identical cases at once, e.g. every match in docs or UI copy.
+Use `--text` to decide every open `[text]` finding at once, after you've read them: they are almost always false
+positives, but confirm any that is really configuration (a sentence-like string the code passes to a crypto API).
+Every `review` updates `cbom.json` too, so there's no need to rescan.
 
 - **confirmed**: real cryptographic use. Say *what it protects* (customer tokens, internal service, test only) and
   anything that limits the fix, e.g. "third party requires RS256", "vendor SDK, not our code".
@@ -63,7 +72,17 @@ Use `--rule <id> --path <repo/dir/>` to decide a group of identical cases at onc
 
 ## 3. Look for what the patterns can't see
 
-The scan finds evidence in files. Check these by reading, and add what you find to your summary:
+The scan finds evidence in files. Check these by reading. Record each thing you find as a finding, so it reaches the
+report, the backlog and (with `--asset`) the CBOM:
+
+```bash
+/tmp/qsaudit add --findings /mnt/session/outputs/audit/findings.json --where "<repo/file, or live: what you looked at>" \
+  --area <tls|token-signing|ssh|mobile|kms-hsm|keys-certs|app-crypto|hygiene> --status <at-risk|upgrade|weak-classical|stop-gap|pq-ready|inventory> \
+  --title "<what, in a few words>" --detail "<setting and value>" [--asset ECDSA-P256] [--decision needs-human --note "<the open question>"] --by "<your name>"
+```
+
+Live settings count only when the brief puts them in scope; start `--where` with `live:` so the report says how
+it was checked.
 
 - **Identity provider / auth server settings**: token signing algorithm in Keycloak realms, Auth0/Okta/Cognito
   config, `jwks` endpoints and the key types they serve.
@@ -81,8 +100,9 @@ The scan finds evidence in files. Check these by reading, and add what you find 
 /tmp/qsaudit report --findings /mnt/session/outputs/audit/findings.json --out /mnt/session/outputs/audit/report-draft.md
 ```
 
-Add a short "Engineer's notes" section at the end with what you found in step 3, the open `needs-human` questions
-(one line each, phrased so the client or cryptographer can answer), and anything you could not access.
+Add a short `## Engineer's notes` section at the end: the open `needs-human` questions (one line each, phrased so the
+client or cryptographer can answer), anything you could not access, and anything about the skill or tool that
+didn't work. Regenerating the draft keeps this section, so run `report` again whenever decisions change.
 
 ## 5. Hand over
 

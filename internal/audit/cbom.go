@@ -9,8 +9,9 @@ import (
 )
 
 // CycloneDX 1.6 CBOM, the format clients' security tools and auditors can
-// read. Only the fields we fill are modelled. Findings a reviewer marked as
-// false positives are left out; unreviewed ones are included (the CBOM is an
+// read. Only the fields we fill are modelled. Findings that don't count are
+// left out (false positives, and mentions in text or comments until a reviewer
+// confirms them); other unreviewed findings are included (the CBOM is an
 // inventory, and the report says what was reviewed).
 
 type cbom struct {
@@ -70,7 +71,8 @@ type occurrence struct {
 
 // CBOM builds the CycloneDX document from a scan result.
 func CBOM(r *Result) any {
-	doc := cbom{BOMFormat: "CycloneDX", SpecVersion: "1.6", SerialNumber: "urn:uuid:" + uuid(), Version: 1}
+	// Components is never null: an empty inventory is "[]" to CycloneDX tools.
+	doc := cbom{BOMFormat: "CycloneDX", SpecVersion: "1.6", SerialNumber: "urn:uuid:" + uuid(), Version: 1, Components: []component{}}
 	doc.Metadata.Timestamp = r.ScannedAt.Format(time.RFC3339)
 	doc.Metadata.Tools.Components = []component{{Type: "application", Name: "qsaudit", Version: strings.TrimPrefix(Version, "qsaudit ")}}
 	doc.Metadata.Component = &component{Type: "application", Name: r.Client}
@@ -81,7 +83,7 @@ func CBOM(r *Result) any {
 	algos := map[string]*component{}
 	var libs []component
 	for _, f := range r.Findings {
-		if f.Review.Decision == FalsePositive {
+		if !Counted(f) {
 			continue
 		}
 		if f.Rule == "library" {
@@ -115,7 +117,7 @@ func CBOM(r *Result) any {
 		if f.Detail != "" {
 			ctx += ": " + f.Detail
 		}
-		c.Evidence.Occurrences = append(c.Evidence.Occurrences, occurrence{Location: f.Repo + "/" + f.File, Line: f.Line, AdditionalContext: ctx})
+		c.Evidence.Occurrences = append(c.Evidence.Occurrences, occurrence{Location: location(f), Line: f.Line, AdditionalContext: ctx})
 	}
 
 	names := make([]string, 0, len(algos))
@@ -148,4 +150,13 @@ func uuid() string {
 	b[6] = b[6]&0x0f | 0x40
 	b[8] = b[8]&0x3f | 0x80
 	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:])
+}
+
+// location is repo/file for scanned findings, and the recorded place for
+// findings added by hand.
+func location(f Finding) string {
+	if f.Repo == "" {
+		return f.File
+	}
+	return f.Repo + "/" + f.File
 }

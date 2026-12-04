@@ -29,6 +29,30 @@ type ReportOptions struct {
 	Final       bool
 	SignedOffBy string
 	MaxRows     int // per area in the findings tables; default 40
+	// Notes is the engineer's notes section (from "## Engineer's notes" on),
+	// kept from the previous draft so regenerating it doesn't lose them.
+	// Drafts only: the client version never carries them.
+	Notes string
+}
+
+// NotesHeading starts the engineer's notes in a draft report.
+const NotesHeading = "## Engineer's notes"
+
+// ExtractNotes returns the engineer's notes section of an earlier draft
+// (from its heading to the end, or to a later "## Sign-off"), or "".
+func ExtractNotes(md string) string {
+	i := strings.Index(md, "\n"+NotesHeading)
+	if i < 0 {
+		if !strings.HasPrefix(md, NotesHeading) {
+			return ""
+		}
+	} else {
+		md = md[i+1:]
+	}
+	if j := strings.Index(md, "\n## Sign-off"); j >= 0 {
+		md = md[:j]
+	}
+	return strings.TrimSpace(md)
 }
 
 // Report renders the audit report as Markdown.
@@ -58,11 +82,21 @@ func Report(r *Result, o ReportOptions) (string, error) {
 		}
 	}
 
-	// Findings that count: everything except false positives.
-	var fs []Finding
+	// Findings that count (see Counted), the text mentions still waiting for
+	// a decision, and what reviewers ruled out.
+	var fs, textOnly, ruledOut []Finding
+	manual := 0
 	for _, f := range r.Findings {
-		if f.Review.Decision != FalsePositive {
+		switch {
+		case Counted(f):
 			fs = append(fs, f)
+		case f.Review.Decision == FalsePositive:
+			ruledOut = append(ruledOut, f)
+		default:
+			textOnly = append(textOnly, f)
+		}
+		if f.Rule == ManualRule {
+			manual++
 		}
 	}
 
@@ -72,8 +106,8 @@ func Report(r *Result, o ReportOptions) (string, error) {
 	if o.Final {
 		fmt.Fprintf(&b, "**Confidential.** Prepared by Cofield for %s, %s. Reviewed and signed off by %s.\n\n", r.Client, o.Now.Format("2 January 2006"), o.SignedOffBy)
 	} else {
-		fmt.Fprintf(&b, "**DRAFT for review, not for the client.** Generated %s. %d findings not yet reviewed, %d need a human decision, %d marked false positive.\n\n",
-			o.Now.Format("2 Jan 2006 15:04 MST"), unreviewed, needsHuman, falsePos)
+		fmt.Fprintf(&b, "**DRAFT for review, not for the client.** Generated %s. %d findings not yet reviewed, %d need a human decision, %d marked false positive, %d named only in text or comments and not counted.\n\n",
+			o.Now.Format("2 Jan 2006 15:04 MST"), unreviewed, needsHuman, falsePos, len(textOnly))
 	}
 
 	b.WriteString("## Summary\n\n")
@@ -97,7 +131,7 @@ func Report(r *Result, o ReportOptions) (string, error) {
 		}
 		b.WriteString("\n")
 	}
-	b.WriteString("\n*At risk* = 256-bit elliptic curves, EdDSA, DSA or old Diffie-Hellman, which the NSA's 1 December 2026 advisory asks owners to inventory and move away from. *Upgrade* = RSA-2048 or RSA of unknown size. *Stop-gap* = P-384/P-521/RSA-3072+: fine for now, still classical. Counts include test code, which is lower priority.\n\n")
+	b.WriteString("\n*At risk* = 256-bit elliptic curves, EdDSA, DSA or old Diffie-Hellman, which the NSA's 1 December 2026 advisory asks owners to inventory and move away from. *Upgrade* = RSA-2048 or RSA of unknown size. *Stop-gap* = P-384/P-521/RSA-3072+: fine for now, still classical. Counts include test code, which is lower priority, and leave out algorithms that are only named in comments or text (page copy, messages) unless a reviewer confirmed them.\n\n")
 
 	b.WriteString("## Migration backlog\n\nIn suggested order. Each item is a piece of work a squad can pick up.\n\n")
 	n := 0
@@ -132,17 +166,16 @@ func Report(r *Result, o ReportOptions) (string, error) {
 				fmt.Fprintf(&b, "| | *…and %d more in the findings file* | | |\n", len(rows)-o.MaxRows)
 				break
 			}
-			what := f.Title
-			if f.Detail != "" {
-				what += ": " + f.Detail
-			} else if f.Snippet != "" {
-				what += ": `" + strings.ReplaceAll(f.Snippet, "`", "'") + "`"
-			}
-			if f.Test {
-				what += " *(test code)*"
-			}
-			fmt.Fprintf(&b, "| %s | %s | %s | %s |\n", f.Status, cell(what), cell(where(f)), cell(reviewCell(f.Review)))
+			fmt.Fprintf(&b, "| %s | %s | %s | %s |\n", f.Status, cell(what(f)), cell(where(f)), cell(reviewCell(f.Review)))
 		}
+		b.WriteString("\n")
+	}
+
+	if len(textOnly) > 0 {
+		b.WriteString("## Named in text or comments (not counted)\n\nThese lines name an algorithm in a comment, a message or page copy rather than using it. They count only if a reviewer confirms them.\n\n| Finding | Where | Review |\n|---|---|---|\n")
+		writeRows(&b, textOnly, o.MaxRows, func(f Finding) string {
+			return fmt.Sprintf("| %s | %s | %s |\n", cell(what(f)), cell(where(f)), cell(reviewCell(f.Review)))
+		})
 		b.WriteString("\n")
 	}
 
@@ -160,11 +193,26 @@ func Report(r *Result, o ReportOptions) (string, error) {
 		b.WriteString("\n")
 	}
 
+	if len(ruledOut) > 0 {
+		b.WriteString("## Ruled out on review\n\nMatches a reviewer checked in context and found not to be cryptographic use, with the reason.\n\n| Finding | Where | Why |\n|---|---|---|\n")
+		writeRows(&b, ruledOut, o.MaxRows*5, func(f Finding) string {
+			why := f.Review.Note
+			if f.Review.By != "" {
+				why += " (" + f.Review.By + ")"
+			}
+			return fmt.Sprintf("| %s | %s | %s |\n", cell(what(f)), cell(where(f)), cell(why))
+		})
+		b.WriteString("\n")
+	}
+
 	b.WriteString("## Scope\n\n| Repository | Commit | Files scanned |\n|---|---|---|\n")
 	for _, rp := range r.Repos {
 		fmt.Fprintf(&b, "| %s | %s | %d |\n", rp.Name, orDash(rp.Commit), rp.Files)
 	}
-	b.WriteString("\n**Not covered by this audit:** running systems and their live configuration (load balancers, CDNs, HSM settings) unless they are defined in the repositories; vendor products and binaries (core banking, switches, POS, mobile SDKs); compiled mobile apps; databases and stored data. A vendor questionnaire covers the vendor side.\n\n")
+	if manual > 0 {
+		fmt.Fprintf(&b, "\nAlso checked by hand, outside the scanned files: %d item(s), marked *checked by hand* in the tables.\n", manual)
+	}
+	b.WriteString("\n**Not covered by this audit:** running systems and their live configuration (load balancers, CDNs, HSM settings) unless they are defined in the repositories or listed as checked by hand; vendor products and binaries (core banking, switches, POS, mobile SDKs); compiled mobile apps; databases and stored data. A vendor questionnaire covers the vendor side.\n\n")
 	b.WriteString("**Method:** automated scan of source, configuration, infrastructure code, key and certificate files and dependency manifests (" + r.Tool + "), each finding reviewed in context by a Cofield engineer, and the whole report reviewed by a cryptographer.\n\n")
 
 	b.WriteString("## Sign-off\n\n")
@@ -172,11 +220,40 @@ func Report(r *Result, o ReportOptions) (string, error) {
 		fmt.Fprintf(&b, "Reviewed and signed off by **%s**, %s.\n", o.SignedOffBy, o.Now.Format("2 January 2006"))
 	} else {
 		b.WriteString("Cryptographer: ________________________  Date: ____________\n\n*To produce the client version: every finding reviewed, then `qsaudit report --final --signed-off-by \"Name\"`.*\n")
+		if notes := strings.TrimSpace(o.Notes); notes != "" {
+			b.WriteString("\n" + notes + "\n")
+		}
 	}
 	return b.String(), nil
 }
 
+func what(f Finding) string {
+	s := f.Title
+	if f.Detail != "" {
+		s += ": " + f.Detail
+	} else if f.Snippet != "" {
+		s += ": `" + strings.ReplaceAll(f.Snippet, "`", "'") + "`"
+	}
+	if f.Test {
+		s += " *(test code)*"
+	}
+	return s
+}
+
+func writeRows(b *strings.Builder, rows []Finding, max int, row func(Finding) string) {
+	for i, f := range rows {
+		if i == max {
+			fmt.Fprintf(b, "| *…and %d more in the findings file* | | |\n", len(rows)-max)
+			return
+		}
+		b.WriteString(row(f))
+	}
+}
+
 func where(f Finding) string {
+	if f.Rule == ManualRule {
+		return "*checked by hand:* " + f.File
+	}
 	s := f.Repo + "/" + f.File
 	if f.Line > 0 {
 		s += fmt.Sprintf(":%d", f.Line)

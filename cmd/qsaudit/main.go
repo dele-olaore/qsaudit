@@ -5,11 +5,13 @@
 //	qsaudit scan    --client "Acme Pay" --repo api=../api --repo app=../mobile --out audit/acme
 //	qsaudit pending --findings audit/acme/findings.json [--rule jwt-es256]
 //	qsaudit review  --findings audit/acme/findings.json --id 3fa9c1d2e4b5 --decision confirmed --note "..." --by "Ada"
+//	qsaudit add     --findings audit/acme/findings.json --where "live: Cloudflare zone acme.com" --area tls --status weak-classical --title "Minimum TLS version 1.0" --by "Ada"
 //	qsaudit report  --findings audit/acme/findings.json --out audit/acme/report.md [--final --signed-off-by "Dr X"]
 //
 // scan writes findings.json (for review) and cbom.json (CycloneDX 1.6). A
 // rescan into the same folder keeps earlier review decisions for findings
-// that are still there.
+// that are still there, and every finding added by hand. review and add
+// rewrite cbom.json next to the findings file, so the two always agree.
 package main
 
 import (
@@ -31,7 +33,7 @@ func main() {
 		usage()
 		os.Exit(2)
 	}
-	cmds := map[string]func([]string) error{"scan": scan, "pending": pending, "review": review, "report": report,
+	cmds := map[string]func([]string) error{"scan": scan, "pending": pending, "review": review, "add": add, "report": report,
 		"version": func([]string) error { fmt.Println(version()); return nil }}
 	cmd, ok := cmds[os.Args[1]]
 	if !ok {
@@ -48,7 +50,8 @@ func usage() {
 	fmt.Fprintln(os.Stderr, `usage:
   qsaudit scan    --client NAME --repo NAME=PATH [--repo …] --out DIR
   qsaudit pending --findings FILE [--rule ID] [--status at-risk] [--limit 50]
-  qsaudit review  --findings FILE (--id ID[,ID…] | --rule ID [--path PREFIX] | --path PREFIX) --decision confirmed|false-positive|needs-human --note TEXT --by NAME
+  qsaudit review  --findings FILE (--id ID[,ID…] | --rule ID | --path PREFIX | --text) --decision confirmed|false-positive|needs-human --note TEXT --by NAME
+  qsaudit add     --findings FILE --where PLACE --area AREA --status STATUS --title TEXT [--detail TEXT] [--advice TEXT] [--asset NAME] [--decision confirmed|needs-human] [--note TEXT] --by NAME
   qsaudit report  --findings FILE --out FILE.md [--final --signed-off-by NAME]
   qsaudit version`)
 }
@@ -89,25 +92,44 @@ func scan(args []string) error {
 	if err != nil {
 		return err
 	}
-	if err := audit.Save(findingsPath, res); err != nil {
-		return err
-	}
-	cb, _ := json.MarshalIndent(audit.CBOM(res), "", "  ")
-	if err := os.WriteFile(filepath.Join(*out, "cbom.json"), append(cb, '\n'), 0o600); err != nil {
+	if err := saveWithCBOM(findingsPath, res); err != nil {
 		return err
 	}
 	counts := map[audit.Status]int{}
-	kept := 0
+	kept, text, ruledOut := 0, 0, 0
 	for _, f := range res.Findings {
-		counts[f.Status]++
+		switch {
+		case audit.Counted(f):
+			counts[f.Status]++
+		case f.Review.Decision == audit.FalsePositive:
+			ruledOut++
+		default:
+			text++
+		}
 		if f.Review.Decision != "" {
 			kept++
 		}
 	}
-	fmt.Fprintf(os.Stderr, "%d findings (at-risk %d, upgrade %d, weak %d, stop-gap %d, pq-ready %d, inventory %d); %d earlier review decisions kept\nwrote %s and %s\n",
-		len(res.Findings), counts[audit.AtRisk], counts[audit.Upgrade], counts[audit.WeakClassical], counts[audit.StopGap], counts[audit.PQReady], counts[audit.Inventory],
-		kept, findingsPath, filepath.Join(*out, "cbom.json"))
+	fmt.Fprintf(os.Stderr, "%d findings: at-risk %d, upgrade %d, weak %d, stop-gap %d, pq-ready %d, inventory %d; %d only named in text or comments (they count once confirmed); %d ruled out as false positives\n",
+		len(res.Findings), counts[audit.AtRisk], counts[audit.Upgrade], counts[audit.WeakClassical], counts[audit.StopGap], counts[audit.PQReady], counts[audit.Inventory], text, ruledOut)
+	if prev != nil {
+		fmt.Fprintf(os.Stderr, "rescan: %d review decisions carried over from the previous findings file\n", kept)
+	}
+	fmt.Fprintf(os.Stderr, "wrote %s and %s\n", findingsPath, filepath.Join(*out, "cbom.json"))
 	return nil
+}
+
+// saveWithCBOM writes the findings file and regenerates cbom.json beside it,
+// so a review decision is reflected in the CBOM straight away.
+func saveWithCBOM(findingsPath string, r *audit.Result) error {
+	if err := audit.Save(findingsPath, r); err != nil {
+		return err
+	}
+	cb, err := json.MarshalIndent(audit.CBOM(r), "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(filepath.Dir(findingsPath), "cbom.json"), append(cb, '\n'), 0o600)
 }
 
 func pending(args []string) error {
@@ -142,6 +164,9 @@ func pending(args []string) error {
 			if f.Test {
 				test = " [test]"
 			}
+			if f.Text {
+				test += " [text]"
+			}
 			fmt.Printf("%s  %-10s %-20s %s%s\n    %s\n", f.ID, f.Status, f.Rule, loc, test, text)
 		}
 	}
@@ -161,6 +186,7 @@ func review(args []string) error {
 	ids := fs.String("id", "", "finding ID(s), comma-separated")
 	rule := fs.String("rule", "", "every open finding of this rule")
 	prefix := fs.String("path", "", "only findings whose repo/file starts with this")
+	text := fs.Bool("text", false, "every open finding that is only named in a comment or text")
 	decision := fs.String("decision", "", "confirmed, false-positive or needs-human")
 	note := fs.String("note", "", "why (required for false-positive)")
 	by := fs.String("by", "", "who decided")
@@ -172,7 +198,7 @@ func review(args []string) error {
 	if err != nil {
 		return err
 	}
-	sel := audit.Selector{Rule: *rule, PathPrefix: *prefix, OnlyOpen: *ids == ""}
+	sel := audit.Selector{Rule: *rule, PathPrefix: *prefix, Text: *text, OnlyOpen: *ids == ""}
 	if *ids != "" {
 		sel.IDs = strings.Split(*ids, ",")
 	}
@@ -183,10 +209,45 @@ func review(args []string) error {
 	if n == 0 {
 		return errors.New("no findings matched")
 	}
-	if err := audit.Save(*path, r); err != nil {
+	if err := saveWithCBOM(*path, r); err != nil {
 		return err
 	}
-	fmt.Fprintf(os.Stderr, "marked %d findings %s\n", n, *decision)
+	fmt.Fprintf(os.Stderr, "marked %d findings %s; cbom.json updated\n", n, *decision)
+	return nil
+}
+
+func add(args []string) error {
+	fs := flag.NewFlagSet("add", flag.ExitOnError)
+	path := fs.String("findings", "", "findings.json")
+	var m audit.Manual
+	fs.StringVar(&m.Where, "where", "", `where it was found, e.g. "live: Cloudflare zone acme.com" or "api/deploy/lb.tf"`)
+	area := fs.String("area", "", "token-signing, tls, ssh, mobile, kms-hsm, keys-certs, app-crypto, libraries or hygiene")
+	status := fs.String("status", "", "at-risk, upgrade, weak-classical, stop-gap, pq-ready or inventory")
+	fs.StringVar(&m.Title, "title", "", "what was found, in a few words")
+	fs.StringVar(&m.Detail, "detail", "", "specifics, e.g. the setting and its value")
+	fs.StringVar(&m.Advice, "advice", "", "what to do about it")
+	fs.StringVar(&m.Asset, "asset", "", "algorithm for the CBOM: ECDSA-P256, EC-P256, Ed25519, X25519, ECDSA-secp256k1, EC-P384, RSA-2048, RSA, DH, DSA or post-quantum")
+	fs.StringVar(&m.Decision, "decision", "", "confirmed (default) or needs-human")
+	fs.StringVar(&m.Note, "note", "", "how it was checked, or the open question")
+	fs.StringVar(&m.By, "by", "", "who found it")
+	_ = fs.Parse(args)
+	m.Area, m.Status = audit.Area(*area), audit.Status(*status)
+	r, err := audit.Load(*path)
+	if err != nil {
+		return err
+	}
+	id, isNew, err := audit.Add(r, m)
+	if err != nil {
+		return err
+	}
+	if err := saveWithCBOM(*path, r); err != nil {
+		return err
+	}
+	verb := "added"
+	if !isNew {
+		verb = "updated"
+	}
+	fmt.Fprintf(os.Stderr, "%s finding %s; cbom.json updated\n", verb, id)
 	return nil
 }
 
@@ -204,9 +265,25 @@ func report(args []string) error {
 	if err != nil {
 		return err
 	}
-	md, err := audit.Report(r, audit.ReportOptions{Now: time.Now(), Final: *final, SignedOffBy: *signer})
+	// Regenerating a draft keeps the engineer's notes from the one it replaces.
+	var notes string
+	if old, err := os.ReadFile(*out); err == nil {
+		notes = audit.ExtractNotes(string(old))
+	}
+	opts := audit.ReportOptions{Now: time.Now(), Final: *final, SignedOffBy: *signer}
+	if !*final {
+		opts.Notes = notes
+	}
+	md, err := audit.Report(r, opts)
 	if err != nil {
 		return err
+	}
+	if notes != "" {
+		if *final {
+			fmt.Fprintln(os.Stderr, "note: the engineer's notes in", *out, "are not part of the client version and were dropped; write the final report to its own file")
+		} else {
+			fmt.Fprintln(os.Stderr, "kept the engineer's notes from the previous draft")
+		}
 	}
 	if err := os.WriteFile(*out, []byte(md), 0o600); err != nil {
 		return err

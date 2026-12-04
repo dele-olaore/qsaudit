@@ -12,6 +12,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"encoding/pem"
+	"fmt"
 	"math/big"
 	"os"
 	"os/exec"
@@ -255,8 +256,147 @@ func TestReviewFlow(t *testing.T) {
 			t.Errorf("report missing %q", want)
 		}
 	}
-	if strings.Contains(md, "auth.test.ts") {
-		t.Error("false positive appears in the report")
+	// A false positive is listed with its reason under "Ruled out on review",
+	// and nowhere else.
+	head, ruled, ok := strings.Cut(md, "## Ruled out on review")
+	if !ok || strings.Contains(head, "auth.test.ts") {
+		t.Error("false positive counted in the report body")
+	}
+	if !strings.Contains(ruled, "auth.test.ts") || !strings.Contains(ruled, "assertion in a unit test (Ada)") {
+		t.Error("false positive and its reason missing from Ruled out on review")
+	}
+}
+
+func TestTextMentionsDoNotCount(t *testing.T) {
+	root := t.TempDir()
+	// Page copy and comments naming algorithms, next to real use.
+	write(t, root, "src/app/page.tsx", `export default function Page() {
+  return (
+    <div>
+      <td>One TLS 1.3 handshake per hybrid group, offering only that group: X25519MLKEM768, SecP256r1MLKEM768</td>
+      <p>RSA-3072 or P-384 is the recommended interim floor for every public certificate.</p>
+      {/* ES256 tokens are out of scope here */}
+    </div>
+  );
+}
+const items = [{ body: "Whether the hosts agree to the hybrid post-quantum key exchange X25519MLKEM768 today." }];
+`)
+	write(t, root, "src/app/auth.ts", "const alg = \"ES256\";\n")
+	write(t, root, "internal/tls.go", `package x
+// Prefer P-256 here because the old clients need it.
+var Groups = []tls.CurveID{tls.X25519MLKEM768, tls.X25519}
+func name() string { return "P-256" } // the usual P-256 spelling
+func msg() string { return "Certificate key is Ed25519; move to P-384 at next renewal." }
+`)
+	res, err := Scan("C", [][2]string{{"app", root}}, nil, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := map[string]bool{}
+	for _, f := range res.Findings {
+		text[fmt.Sprintf("%s:%d", f.File, f.Line)] = f.Text
+	}
+	for loc, want := range map[string]bool{
+		"src/app/page.tsx:4": true, "src/app/page.tsx:5": true, "src/app/page.tsx:6": true,
+		"src/app/page.tsx:10": true, "src/app/auth.ts:1": false,
+		"internal/tls.go:2": true, "internal/tls.go:3": false, "internal/tls.go:4": false, "internal/tls.go:5": true,
+	} {
+		got, found := text[loc]
+		if !found {
+			t.Errorf("%s: no finding", loc)
+		} else if got != want {
+			t.Errorf("%s: text=%v, want %v", loc, got, want)
+		}
+	}
+
+	// Page copy mentioning ML-KEM must not make the client look post-quantum ready.
+	cb, _ := json.Marshal(CBOM(res))
+	md, _ := Report(res, ReportOptions{Now: now})
+	body, _, _ := strings.Cut(md, "## Named in text or comments")
+	if strings.Count(body, "page.tsx") != 0 {
+		t.Error("page copy counted in the report body")
+	}
+	if !strings.Contains(md, "## Named in text or comments (not counted)") {
+		t.Error("text mentions not listed")
+	}
+	if strings.Contains(string(cb), "page.tsx") {
+		t.Error("page copy in the CBOM")
+	}
+	if empty, _ := json.Marshal(CBOM(&Result{Client: "C"})); !strings.Contains(string(empty), `"components":[]`) {
+		t.Error("an empty CBOM must have components: [] (not null)")
+	}
+	if !strings.Contains(string(cb), "internal/tls.go") {
+		t.Error("real use missing from the CBOM")
+	}
+
+	// Bulk-deciding text mentions, then a confirmed one counts again.
+	n, err := Decide(res, Selector{Text: true, OnlyOpen: true}, FalsePositive, "page copy and comments", "Ada")
+	if err != nil || n != 6 {
+		t.Fatalf("text bulk decision: n=%d err=%v", n, err)
+	}
+	for i := range res.Findings {
+		if res.Findings[i].File == "internal/tls.go" && res.Findings[i].Line == 5 {
+			res.Findings[i].Review = Review{Decision: Confirmed, By: "Ada"}
+		}
+	}
+	cb, _ = json.Marshal(CBOM(res))
+	if !strings.Contains(string(cb), `"line":5`) {
+		t.Error("confirmed text finding not counted")
+	}
+}
+
+func TestManualFindingsAndNotes(t *testing.T) {
+	root, _ := fixtureRepo(t)
+	res, _ := Scan("Client", [][2]string{{"app", root}}, nil, now)
+	if _, _, err := Add(res, Manual{Where: "live: CDN", Area: "nope", Status: WeakClassical, Title: "x", By: "Ada"}); err == nil {
+		t.Fatal("unknown area accepted")
+	}
+	m := Manual{Where: "live: Cloudflare zone example.com", Area: AreaTLS, Status: WeakClassical,
+		Title: "Minimum TLS version is 1.0", Detail: "min_tls_version = 1.0", By: "Ada"}
+	id, isNew, err := Add(res, m)
+	if err != nil || !isNew {
+		t.Fatalf("add: %v %v", isNew, err)
+	}
+	m.Detail = "min_tls_version = 1.0 (zone setting)"
+	if id2, isNew, _ := Add(res, m); isNew || id2 != id {
+		t.Fatal("same manual finding added twice")
+	}
+	if _, _, err := Add(res, Manual{Where: "live: KMS", Area: AreaKMS, Status: AtRisk, Title: "Signing key on P-256", Asset: "ECDSA-P256", By: "Ada"}); err != nil {
+		t.Fatal(err)
+	}
+
+	// A rescan keeps findings added by hand.
+	res2, _ := Scan("Client", [][2]string{{"app", root}}, res, now)
+	manual := 0
+	for _, f := range res2.Findings {
+		if f.Rule == ManualRule {
+			manual++
+			if f.Review.Decision != Confirmed || f.Review.By != "Ada" {
+				t.Errorf("manual finding lost its decision: %+v", f.Review)
+			}
+		}
+	}
+	if manual != 2 {
+		t.Fatalf("manual findings after rescan = %d, want 2", manual)
+	}
+	cb, _ := json.Marshal(CBOM(res2))
+	if !strings.Contains(string(cb), "live: KMS") {
+		t.Error("manual finding with an asset missing from the CBOM")
+	}
+
+	// Notes survive regenerating the draft, and never reach the client version.
+	notes := "## Engineer's notes\n\n- Keycloak realm signs with RS256 (needs-human: key size?)"
+	old := "# Report\n\n## Sign-off\n\nCryptographer: ____\n\n" + notes + "\n"
+	got := ExtractNotes(old)
+	if got != notes {
+		t.Fatalf("ExtractNotes = %q", got)
+	}
+	md, _ := Report(res2, ReportOptions{Now: now, Notes: got})
+	if !strings.Contains(md, "Keycloak realm signs with RS256") || !strings.Contains(md, "*checked by hand:* live: Cloudflare zone example.com") {
+		t.Error("draft missing notes or the manual finding")
+	}
+	if ExtractNotes(md) != notes {
+		t.Error("notes not stable across a second regeneration")
 	}
 }
 

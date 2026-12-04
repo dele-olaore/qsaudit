@@ -30,9 +30,14 @@ type Finding struct {
 	Snippet string `json:"snippet,omitempty"` // trimmed and redacted; never key material
 	Detail  string `json:"detail,omitempty"`  // e.g. "RSA-2048, expires 2027-03-01"
 	Test    bool   `json:"test,omitempty"`    // in test/fixture code: lower priority
-	Asset   Asset  `json:"asset"`
-	Advice  string `json:"advice,omitempty"`
-	Review  Review `json:"review"`
+	// Text: the match is in a comment, a sentence in a string, or page copy
+	// (JSX text), so it names an algorithm rather than using one. Text
+	// findings still need a decision but only count once confirmed, so web
+	// copy that mentions ML-KEM can't make a client look post-quantum ready.
+	Text   bool   `json:"text,omitempty"`
+	Asset  Asset  `json:"asset"`
+	Advice string `json:"advice,omitempty"`
+	Review Review `json:"review"`
 }
 
 // Review is filled in by the reviewing engineer, then checked by the
@@ -219,6 +224,7 @@ func matchLines(repo, rel, kind string, data []byte, test bool) []Finding {
 			f := Finding{
 				Rule: r.ID, Area: r.Area, Status: r.Status, Title: r.Title, Repo: repo, File: rel, Line: i + 1,
 				Snippet: redact(line), Test: test, Asset: r.Asset, Advice: r.Advice,
+				Text: isText(line, r.Re.FindStringIndex(line)[0]),
 			}
 			if r.PQ != nil {
 				end := min(i+r.Window, len(lines)-1)
@@ -235,6 +241,10 @@ func matchLines(repo, rel, kind string, data []byte, test bool) []Finding {
 }
 
 func findingID(f Finding) string {
+	if f.Rule == ManualRule {
+		h := sha256.Sum256([]byte(f.Rule + "\x00" + string(f.Area) + "\x00" + f.File + "\x00" + f.Snippet))
+		return hex.EncodeToString(h[:6])
+	}
 	h := sha256.Sum256([]byte(f.Rule + "\x00" + f.Repo + "\x00" + f.File + "\x00" + strings.Join(strings.Fields(f.Snippet), " ") + "\x00" + f.Detail))
 	return hex.EncodeToString(h[:6])
 }
@@ -305,11 +315,21 @@ func Scan(client string, repos [][2]string, previous *Result, now time.Time) (*R
 		for i := range res.Findings {
 			res.Findings[i].Review = old[res.Findings[i].ID]
 		}
+		// Findings added by hand (qsaudit add) aren't in any file, so a
+		// rescan can't find them again: carry them over as they are.
+		for _, f := range previous.Findings {
+			if f.Rule == ManualRule {
+				res.Findings = append(res.Findings, f)
+			}
+		}
 	}
 	sort.SliceStable(res.Findings, func(i, j int) bool {
 		a, b := res.Findings[i], res.Findings[j]
 		if StatusOrder[a.Status] != StatusOrder[b.Status] {
 			return StatusOrder[a.Status] < StatusOrder[b.Status]
+		}
+		if a.Text != b.Text {
+			return !a.Text
 		}
 		if a.Test != b.Test {
 			return !a.Test
