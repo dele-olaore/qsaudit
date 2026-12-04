@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 	"time"
 
@@ -31,7 +32,7 @@ func main() {
 		os.Exit(2)
 	}
 	cmds := map[string]func([]string) error{"scan": scan, "pending": pending, "review": review, "report": report,
-		"version": func([]string) error { fmt.Println(audit.Version); return nil }}
+		"version": func([]string) error { fmt.Println(version()); return nil }}
 	cmd, ok := cmds[os.Args[1]]
 	if !ok {
 		usage()
@@ -212,4 +213,16 @@ func report(args []string) error {
 	}
 	fmt.Fprintf(os.Stderr, "wrote %s\n", *out)
 	return nil
+}
+
+// version is the release-stamped version, or for `go install …@vX.Y.Z` builds
+// (which carry no stamp) the module version Go recorded in the binary.
+func version() string {
+	if audit.Version != "qsaudit dev" {
+		return audit.Version
+	}
+	if bi, ok := debug.ReadBuildInfo(); ok && bi.Main.Version != "" && bi.Main.Version != "(devel)" {
+		return "qsaudit " + bi.Main.Version
+	}
+	return audit.Version
 }

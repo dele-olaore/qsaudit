@@ -1,5 +1,9 @@
+---
+name: crypto-exposure-audit
+description: Find every use of cryptography in a client's repositories, review each finding in context, and produce a cryptographic bill of materials (CBOM) and a draft audit report for a cryptographer to sign off. Use it when your brief says "crypto exposure audit", "quantum readiness" or "CBOM".
+---
+
 # Crypto exposure audit
-> Find every use of cryptography in a client's repositories, review each finding in context, and produce a cryptographic bill of materials (CBOM) and a draft audit report for a cryptographer to sign off. Use it when your brief says "crypto exposure audit", "quantum readiness" or "CBOM".
 
 You are doing the evidence work of Cofield's Crypto Exposure Audit. A cryptographer signs off the report, not you,
 so be thorough and honest about uncertainty: when you're not sure, mark it `needs-human` and say why.
@@ -10,8 +14,9 @@ so be thorough and honest about uncertainty: when you're not sure, mark it `need
   separate deliveries.
 - **Never copy secrets.** Don't paste key material, tokens or passwords into notes, the thread or files. The tool
   redacts snippets and never stores keys; keep it that way in what you write.
-- Work only on the repositories your brief lists. Keep the audit folder in your sandbox and attach only the
-  outputs named below.
+- Work only on the repositories your brief lists.
+- Everything goes in **`/mnt/session/outputs/audit/`**: files saved there are delivered back to the delivery
+  automatically. Put nothing else there (no clones, no copies of the client's files).
 
 ## Get the tool
 
@@ -32,19 +37,19 @@ If the download is blocked, build it instead (needs Go 1.22+): `GOBIN=/tmp go in
 Check out each repository's default branch, then:
 
 ```bash
-/tmp/qsaudit scan --client "<Client name>" --repo api=./api --repo mobile=./mobile-app --out /tmp/audit
+/tmp/qsaudit scan --client "<Client name>" --repo api=./api --repo mobile=./mobile-app --out /mnt/session/outputs/audit
 ```
 
-This writes `/tmp/audit/findings.json` (for review) and `/tmp/audit/cbom.json` (CycloneDX 1.6). Rescanning into the
+This writes `/mnt/session/outputs/audit/findings.json` (for review) and `/mnt/session/outputs/audit/cbom.json` (CycloneDX 1.6). Rescanning into the
 same folder keeps your earlier decisions.
 
 ## 2. Review every finding in context
 
-`/tmp/qsaudit pending --findings /tmp/audit/findings.json` lists what's open (add `--rule <id>` or `--status at-risk`).
+`/tmp/qsaudit pending --findings /mnt/session/outputs/audit/findings.json` lists what's open (add `--rule <id>` or `--status at-risk`).
 For each finding, **open the file and read the surrounding code**, then record a decision:
 
 ```bash
-/tmp/qsaudit review --findings /tmp/audit/findings.json --id <id> --decision confirmed --note "<what it protects, who calls it>" --by "<your name>"
+/tmp/qsaudit review --findings /mnt/session/outputs/audit/findings.json --id <id> --decision confirmed --note "<what it protects, who calls it>" --by "<your name>"
 ```
 
 Use `--rule <id> --path <repo/dir/>` to decide a group of identical cases at once, e.g. every match in docs or UI copy.
@@ -73,7 +78,7 @@ The scan finds evidence in files. Check these by reading, and add what you find 
 ## 4. Draft the report
 
 ```bash
-/tmp/qsaudit report --findings /tmp/audit/findings.json --out /tmp/audit/report-draft.md
+/tmp/qsaudit report --findings /mnt/session/outputs/audit/findings.json --out /mnt/session/outputs/audit/report-draft.md
 ```
 
 Add a short "Engineer's notes" section at the end with what you found in step 3, the open `needs-human` questions
@@ -81,7 +86,8 @@ Add a short "Engineer's notes" section at the end with what you found in step 3,
 
 ## 5. Hand over
 
-Attach `report-draft.md`, `findings.json` and `cbom.json` to the delivery and post a summary in the thread: counts
-by status, the top three backlog items, and the `needs-human` questions. **Do not send anything to the client.**
+Check that `/mnt/session/outputs/audit/` holds exactly `report-draft.md`, `findings.json` and `cbom.json` (they are
+delivered back from there), then post a summary in the thread: counts by status, the top three backlog items, and
+the `needs-human` questions. **Do not send anything to the client.**
 The cryptographer reviews, resolves the open items, and produces the final version with
 `qsaudit report --final --signed-off-by "<name>"`, which refuses to run until every finding has a decision.
