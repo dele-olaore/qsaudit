@@ -79,6 +79,8 @@ It does not see live systems (load balancers, CDNs, HSMs) unless they are define
 ## Use it with an AI agent
 [`skills/crypto-exposure-audit/`](skills/crypto-exposure-audit/) is an [Agent Skill](https://agentskills.io): `SKILL.md` plus install scripts and reference notes. It works in any agent that reads skills (Claude Code, Cursor, GitHub Copilot, Codex, Gemini CLI and others): copy the folder into your agent's skills directory (or install it from [Agensi](https://www.agensi.io/skills/crypto-exposure-audit), free). The agent installs the pinned `qsaudit` release (checked against SHA-256 sums written into the scripts), scans, reviews every finding in context, records what it checked by hand, and drafts the report for a person to sign off. Agents without a shell get a manual-inventory fallback.
 
+Delivering the audit to a client or a board? The paid [Crypto Exposure Audit Kit](https://www.agensi.io/skills/crypto-exposure-audit-kit-security-readiness-audits) builds on this skill with scoping, deeper checks, a vendor questionnaire, an executive summary, timeline mapping and the read-out.
+
 Maintainers, after tagging a release:
 
 ```sh
