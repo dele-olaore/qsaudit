@@ -1,0 +1,87 @@
+# Crypto exposure audit
+> Find every use of cryptography in a client's repositories, review each finding in context, and produce a cryptographic bill of materials (CBOM) and a draft audit report for a cryptographer to sign off. Use it when your brief says "crypto exposure audit", "quantum readiness" or "CBOM".
+
+You are doing the evidence work of Cofield's Crypto Exposure Audit. A cryptographer signs off the report, not you,
+so be thorough and honest about uncertainty: when you're not sure, mark it `needs-human` and say why.
+
+## Rules for this work
+
+- **Read only.** Don't change the client's code, open PRs or push branches during an audit. Fixes come later, as
+  separate deliveries.
+- **Never copy secrets.** Don't paste key material, tokens or passwords into notes, the thread or files. The tool
+  redacts snippets and never stores keys; keep it that way in what you write.
+- Work only on the repositories your brief lists. Keep the audit folder in your sandbox and attach only the
+  outputs named below.
+
+## Get the tool
+
+`qsaudit` is open source (github.com/dele-olaore/qsaudit). Download the release binary and check it:
+
+```bash
+arch=$(uname -m); case "$arch" in x86_64) arch=amd64;; aarch64|arm64) arch=arm64;; esac
+base=https://github.com/dele-olaore/qsaudit/releases/latest/download
+curl -fsSLO "$base/qsaudit-linux-$arch" && curl -fsSLO "$base/SHA256SUMS"
+grep " qsaudit-linux-$arch\$" SHA256SUMS | sha256sum -c - && install -m 755 "qsaudit-linux-$arch" /tmp/qsaudit
+/tmp/qsaudit version
+```
+
+If the download is blocked, build it instead (needs Go 1.22+): `GOBIN=/tmp go install github.com/dele-olaore/qsaudit/cmd/qsaudit@latest`.
+
+## 1. Scan
+
+Check out each repository's default branch, then:
+
+```bash
+/tmp/qsaudit scan --client "<Client name>" --repo api=./api --repo mobile=./mobile-app --out /tmp/audit
+```
+
+This writes `/tmp/audit/findings.json` (for review) and `/tmp/audit/cbom.json` (CycloneDX 1.6). Rescanning into the
+same folder keeps your earlier decisions.
+
+## 2. Review every finding in context
+
+`/tmp/qsaudit pending --findings /tmp/audit/findings.json` lists what's open (add `--rule <id>` or `--status at-risk`).
+For each finding, **open the file and read the surrounding code**, then record a decision:
+
+```bash
+/tmp/qsaudit review --findings /tmp/audit/findings.json --id <id> --decision confirmed --note "<what it protects, who calls it>" --by "<your name>"
+```
+
+Use `--rule <id> --path <repo/dir/>` to decide a group of identical cases at once, e.g. every match in docs or UI copy.
+
+- **confirmed**: real cryptographic use. Say *what it protects* (customer tokens, internal service, test only) and
+  anything that limits the fix, e.g. "third party requires RS256", "vendor SDK, not our code".
+- **false-positive** (a note is required): text that isn't crypto (UI copy, docs, comments), checksums or cache keys
+  using MD5/SHA-1, tests that assert old algorithms are *rejected*.
+- **needs-human**: anything where the answer depends on facts outside the repo (live configuration, vendor
+  behaviour, regulatory requirement) or where you are not sure.
+
+## 3. Look for what the patterns can't see
+
+The scan finds evidence in files. Check these by reading, and add what you find to your summary:
+
+- **Identity provider / auth server settings**: token signing algorithm in Keycloak realms, Auth0/Okta/Cognito
+  config, `jwks` endpoints and the key types they serve.
+- **Where TLS really ends**: load balancer, CDN, API gateway and service-mesh definitions (Terraform, Helm, Kubernetes
+  manifests); note which ones the client controls.
+- **Mobile device binding**: how the app enrols a device and what key the server stores per device; whether
+  re-binding is possible without re-onboarding the customer.
+- **Vendors and HSMs**: SDKs and services that do cryptography for the client (card processors, switches, KYC,
+  HSMs). List them for the vendor questionnaire; you can't fix them from the code.
+- **Secrets handling**: keys loaded from files in the repo rather than a secrets manager or KMS.
+
+## 4. Draft the report
+
+```bash
+/tmp/qsaudit report --findings /tmp/audit/findings.json --out /tmp/audit/report-draft.md
+```
+
+Add a short "Engineer's notes" section at the end with what you found in step 3, the open `needs-human` questions
+(one line each, phrased so the client or cryptographer can answer), and anything you could not access.
+
+## 5. Hand over
+
+Attach `report-draft.md`, `findings.json` and `cbom.json` to the delivery and post a summary in the thread: counts
+by status, the top three backlog items, and the `needs-human` questions. **Do not send anything to the client.**
+The cryptographer reviews, resolves the open items, and produces the final version with
+`qsaudit report --final --signed-off-by "<name>"`, which refuses to run until every finding has a decision.

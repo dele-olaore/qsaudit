@@ -1,0 +1,207 @@
+package audit
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+)
+
+// What a squad does about each area. These become the migration backlog in
+// the report (the "fixed backlog" the brief promises fintechs).
+var areaPlan = map[Area]string{
+	AreaJWT:     "Move token signing to ES384 or RSA-3072 as a stop-gap and plan ML-DSA. Publish old and new keys in the JWKS during the change, then retire the old key.",
+	AreaTLS:     "Enable hybrid X25519MLKEM768 key exchange on every TLS endpoint (load balancers, CDNs, servers, service mesh), and turn off TLS 1.0/1.1.",
+	AreaSSH:     "Upgrade OpenSSH to 10.6+ (mlkem768x25519-sha256 key exchange), then rotate host and user keys to ssh-mldsa44-ed25519.",
+	AreaMobile:  "Inventory device-binding and biometric keys; design re-binding so the algorithm can change without re-enrolling customers; plan pinned-key changes ahead of certificate rotation.",
+	AreaKMS:     "Create new KMS keys on P-384/RSA-3072 (or ML-DSA where offered), plan rotation of 256-bit EC keys, and get HSM vendors' post-quantum firmware dates.",
+	AreaKeys:    "Reissue certificates on RSA-3072/P-384 at next renewal. Remove committed private keys, rotate them, and load keys from a secrets manager or KMS.",
+	AreaCode:    "Replace 256-bit curves and small RSA keys in application code; prefer ML-KEM/ML-DSA where libraries support it, P-384/RSA-3072 as a stop-gap.",
+	AreaLibrary: "Upgrade cryptography libraries to versions with post-quantum support (e.g. Bouncy Castle jdk18on, recent OpenSSL/BoringSSL, Go 1.24+).",
+	AreaHygiene: "Remove MD5/SHA-1/DES/RC4 where they protect anything, and disable TLS 1.0/1.1.",
+}
+
+// ReportOptions controls the report.
+type ReportOptions struct {
+	Now time.Time
+	// Final produces the client version: it requires every finding to be
+	// reviewed and a cryptographer's name for the sign-off.
+	Final       bool
+	SignedOffBy string
+	MaxRows     int // per area in the findings tables; default 40
+}
+
+// Report renders the audit report as Markdown.
+func Report(r *Result, o ReportOptions) (string, error) {
+	if o.MaxRows <= 0 {
+		o.MaxRows = 40
+	}
+	unreviewed, needsHuman, falsePos := 0, 0, 0
+	for _, f := range r.Findings {
+		switch f.Review.Decision {
+		case "":
+			unreviewed++
+		case NeedsHuman:
+			needsHuman++
+		case FalsePositive:
+			falsePos++
+		}
+	}
+	if o.Final {
+		switch {
+		case unreviewed > 0:
+			return "", fmt.Errorf("%d findings are not reviewed yet; a final report needs every finding reviewed", unreviewed)
+		case needsHuman > 0:
+			return "", fmt.Errorf("%d findings are still marked needs-human; resolve them first", needsHuman)
+		case strings.TrimSpace(o.SignedOffBy) == "":
+			return "", errors.New("a final report needs --signed-off-by (the cryptographer who reviewed it)")
+		}
+	}
+
+	// Findings that count: everything except false positives.
+	var fs []Finding
+	for _, f := range r.Findings {
+		if f.Review.Decision != FalsePositive {
+			fs = append(fs, f)
+		}
+	}
+
+	var b strings.Builder
+	title := "Cryptographic Exposure Audit: " + r.Client
+	fmt.Fprintf(&b, "# %s\n\n", title)
+	if o.Final {
+		fmt.Fprintf(&b, "**Confidential.** Prepared by Cofield for %s, %s. Reviewed and signed off by %s.\n\n", r.Client, o.Now.Format("2 January 2006"), o.SignedOffBy)
+	} else {
+		fmt.Fprintf(&b, "**DRAFT for review, not for the client.** Generated %s. %d findings not yet reviewed, %d need a human decision, %d marked false positive.\n\n",
+			o.Now.Format("2 Jan 2006 15:04 MST"), unreviewed, needsHuman, falsePos)
+	}
+
+	b.WriteString("## Summary\n\n")
+	counts := map[Area]map[Status]int{}
+	for _, f := range fs {
+		if counts[f.Area] == nil {
+			counts[f.Area] = map[Status]int{}
+		}
+		counts[f.Area][f.Status]++
+	}
+	statuses := []Status{AtRisk, Upgrade, WeakClassical, StopGap, PQReady, Inventory}
+	b.WriteString("| Area | At risk | Upgrade | Weak (classical) | Stop-gap | PQ-ready | Inventory |\n|---|---|---|---|---|---|---|\n")
+	for _, at := range AreaTitles {
+		c := counts[at.Area]
+		if c == nil {
+			continue
+		}
+		fmt.Fprintf(&b, "| %s |", at.Title)
+		for _, s := range statuses {
+			fmt.Fprintf(&b, " %s |", countCell(c[s]))
+		}
+		b.WriteString("\n")
+	}
+	b.WriteString("\n*At risk* = 256-bit elliptic curves, EdDSA, DSA or old Diffie-Hellman, which the NSA's 1 December 2026 advisory asks owners to inventory and move away from. *Upgrade* = RSA-2048 or RSA of unknown size. *Stop-gap* = P-384/P-521/RSA-3072+: fine for now, still classical. Counts include test code, which is lower priority.\n\n")
+
+	b.WriteString("## Migration backlog\n\nIn suggested order. Each item is a piece of work a squad can pick up.\n\n")
+	n := 0
+	for _, at := range AreaTitles {
+		c := counts[at.Area]
+		urgent := c[AtRisk] + c[Upgrade] + c[WeakClassical]
+		if urgent == 0 {
+			continue
+		}
+		n++
+		fmt.Fprintf(&b, "%d. **%s** (%d findings). %s\n", n, at.Title, urgent, areaPlan[at.Area])
+	}
+	if n == 0 {
+		b.WriteString("No at-risk, upgrade or weak findings.\n")
+	}
+	b.WriteString("\n")
+
+	b.WriteString("## Findings by area\n\n")
+	for _, at := range AreaTitles {
+		var rows []Finding
+		for _, f := range fs {
+			if f.Area == at.Area && f.Area != AreaLibrary {
+				rows = append(rows, f)
+			}
+		}
+		if len(rows) == 0 {
+			continue
+		}
+		fmt.Fprintf(&b, "### %s\n\n| Status | Finding | Where | Review |\n|---|---|---|---|\n", at.Title)
+		for i, f := range rows {
+			if i == o.MaxRows {
+				fmt.Fprintf(&b, "| | *…and %d more in the findings file* | | |\n", len(rows)-o.MaxRows)
+				break
+			}
+			what := f.Title
+			if f.Detail != "" {
+				what += ": " + f.Detail
+			} else if f.Snippet != "" {
+				what += ": `" + strings.ReplaceAll(f.Snippet, "`", "'") + "`"
+			}
+			if f.Test {
+				what += " *(test code)*"
+			}
+			fmt.Fprintf(&b, "| %s | %s | %s | %s |\n", f.Status, cell(what), cell(where(f)), cell(reviewCell(f.Review)))
+		}
+		b.WriteString("\n")
+	}
+
+	var libs []Finding
+	for _, f := range fs {
+		if f.Area == AreaLibrary {
+			libs = append(libs, f)
+		}
+	}
+	if len(libs) > 0 {
+		b.WriteString("## Cryptography libraries\n\n| Library | Where | What to check |\n|---|---|---|\n")
+		for _, f := range libs {
+			fmt.Fprintf(&b, "| %s | %s | %s |\n", cell(f.Detail), cell(f.Repo+"/"+f.File), cell(f.Advice))
+		}
+		b.WriteString("\n")
+	}
+
+	b.WriteString("## Scope\n\n| Repository | Commit | Files scanned |\n|---|---|---|\n")
+	for _, rp := range r.Repos {
+		fmt.Fprintf(&b, "| %s | %s | %d |\n", rp.Name, orDash(rp.Commit), rp.Files)
+	}
+	b.WriteString("\n**Not covered by this audit:** running systems and their live configuration (load balancers, CDNs, HSM settings) unless they are defined in the repositories; vendor products and binaries (core banking, switches, POS, mobile SDKs); compiled mobile apps; databases and stored data. A vendor questionnaire covers the vendor side.\n\n")
+	b.WriteString("**Method:** automated scan of source, configuration, infrastructure code, key and certificate files and dependency manifests (" + r.Tool + "), each finding reviewed in context by a Cofield engineer, and the whole report reviewed by a cryptographer.\n\n")
+
+	b.WriteString("## Sign-off\n\n")
+	if o.Final {
+		fmt.Fprintf(&b, "Reviewed and signed off by **%s**, %s.\n", o.SignedOffBy, o.Now.Format("2 January 2006"))
+	} else {
+		b.WriteString("Cryptographer: ________________________  Date: ____________\n\n*To produce the client version: every finding reviewed, then `qsaudit report --final --signed-off-by \"Name\"`.*\n")
+	}
+	return b.String(), nil
+}
+
+func where(f Finding) string {
+	s := f.Repo + "/" + f.File
+	if f.Line > 0 {
+		s += fmt.Sprintf(":%d", f.Line)
+	}
+	return "`" + s + "`"
+}
+
+func reviewCell(r Review) string {
+	if r.Decision == "" {
+		return "—"
+	}
+	if r.Note != "" {
+		return r.Decision + ": " + r.Note
+	}
+	return r.Decision
+}
+
+func countCell(n int) string {
+	if n == 0 {
+		return ""
+	}
+	return fmt.Sprint(n)
+}
+
+// cell keeps Markdown table cells on one line and pipe-safe.
+func cell(s string) string {
+	return strings.NewReplacer("|", "\\|", "\n", " ").Replace(s)
+}

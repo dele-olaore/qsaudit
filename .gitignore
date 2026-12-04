@@ -1,0 +1,5 @@
+# Audit output: client findings never belong in this repository.
+/audit/
+/dist/
+/qsaudit
+.DS_Store
