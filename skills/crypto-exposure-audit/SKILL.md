@@ -1,5 +1,9 @@
+---
+name: crypto-exposure-audit
+description: Find every use of cryptography in a client's repositories, review each finding in context, and produce a cryptographic bill of materials (CBOM) and a draft audit report for a cryptographer to sign off. Use it when your brief says \"crypto exposure audit\", \"quantum readiness\" or \"CBOM\".
+---
+
 # Crypto exposure audit
-> Find every use of cryptography in a client's repositories, review each finding in context, and produce a cryptographic bill of materials (CBOM) and a draft audit report for a cryptographer to sign off. Use it when your brief says "crypto exposure audit", "quantum readiness" or "CBOM".
 
 You are doing the evidence work of Cofield's Crypto Exposure Audit. A cryptographer signs off the report, not you,
 so be thorough and honest about uncertainty: when you're not sure, mark it `needs-human` and say why.
