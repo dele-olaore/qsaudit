@@ -14,14 +14,14 @@
 # Windows: use install.ps1.
 set -eu
 
-VERSION=v0.1.1
+VERSION=v0.2.0
 # SHA-256 of each release binary. tools/pin-skill.sh rewrites VERSION and these.
 SUMS='
-87199e1aab08042943b366106f630b33bc4d4bd3a76888bde6ea757a812ec2b0  qsaudit-darwin-amd64
-44a45d69b459603d66e76365583685f96fa94ee65ab726fe985dbd20fa27bdbc  qsaudit-darwin-arm64
-ddf61ae18e0c761050d80ec3ca8cc69871327b913d65cf18a2e2eb79706a855b  qsaudit-linux-amd64
-39867ce9d8f3cd09f97c2b72f2efbe8a3269e42a9754ca5e84d11659fdb09a39  qsaudit-linux-arm64
-b919b7a763d1d5dcb24b1b54429bbf57a3bdfeed61daf13939e1966abf9ffd48  qsaudit-windows-amd64.exe
+4f644d905f1fcba9cf1b317eee61a22e11cd3226fe4ce91f8104b8189183c254  qsaudit-darwin-amd64
+06edbf6ef8f9553e7eb5197dbb769dae48f775833353f33a4b95987bc9db0cbd  qsaudit-darwin-arm64
+30ece6cbc327617678af813a36e2ad938cf47d09db6e9308e504cdd1d106abca  qsaudit-linux-amd64
+87541a009c3aa791333c4f4ec3b1790dc40876347303b469a9d709ec2ebbb0fd  qsaudit-linux-arm64
+3070c5b7410229dc13a035e552fe3eaba077cc6e136d6cbacfae1a2739e31b95  qsaudit-windows-amd64.exe
 '
 
 say() { echo "qsaudit install: $*" >&2; }
