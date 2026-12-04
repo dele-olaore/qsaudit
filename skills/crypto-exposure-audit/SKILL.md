@@ -5,7 +5,7 @@ license: Apache-2.0
 compatibility: "Needs a shell (bash/sh on Linux or macOS, PowerShell on Windows) and either network access to github.com or qsaudit already installed. Read-only: it never changes the code it audits. Without a shell, follow references/no-shell.md."
 metadata:
   author: "Cofield AI"
-  qsaudit-version: "v0.1.1"
+  qsaudit-version: "v0.2.0"
   homepage: "https://github.com/dele-olaore/qsaudit"
 ---
 

@@ -10,9 +10,9 @@
 # folder in the temp directory). Windows on ARM runs the amd64 build.
 $ErrorActionPreference = 'Stop'
 
-$Version = 'v0.1.1'
+$Version = 'v0.2.0'
 # tools/pin-skill.sh rewrites $Version and this sum.
-$Sha256 = 'b919b7a763d1d5dcb24b1b54429bbf57a3bdfeed61daf13939e1966abf9ffd48'
+$Sha256 = '3070c5b7410229dc13a035e552fe3eaba077cc6e136d6cbacfae1a2739e31b95'
 $Asset = 'qsaudit-windows-amd64.exe'
 
 function Test-Version($path) {
